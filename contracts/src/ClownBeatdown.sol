@@ -2,6 +2,7 @@
 pragma solidity ^0.8.13;
 
 contract ClownBeatdown {
+    address public owner; // Contract owner for privileged operations.
     uint256 initialClownStamina; // Starting stamina restored on reset.
     uint256 clownStamina; // Remaining stamina before the clown is down.
     uint256 round; // The current round number.
@@ -13,14 +14,20 @@ contract ClownBeatdown {
     // Tracks the number of hits per player per round.
     mapping(uint256 => mapping(address => uint256)) hitsPerRound;
 
-    // Events to log hits, shakes, and resets.
+    // Tracks whether a player has already robbed in a given round.
+    mapping(uint256 => mapping(address => bool)) hasRobbedInRound;
+
+    // Events to log hits, robs, and resets.
 
     // Event to log hits.
     event Hit(uint256 indexed round, address indexed hitter, uint256 remaining); // Logged when a hit lands.
+    // Event to log successful robs.
+    event Rob(uint256 indexed round, address indexed robber); // Logged when a secret is robbed.
     // Event to log resets.
     event Reset(uint256 indexed newRound, uint256 remainingClownStamina);
 
     constructor(uint256 _clownStamina) {
+        owner = msg.sender; // Set the deployer as owner.
         initialClownStamina = _clownStamina; // Set starting stamina.
         clownStamina = _clownStamina; // Initialize remaining stamina.
         round = 1; // Start with the first round.
@@ -31,7 +38,8 @@ contract ClownBeatdown {
         return clownStamina;
     }
 
-    function addSecret(string memory _secret) public {
+    // Add a new secret to the pool (owner only).
+    function addSecret(string memory _secret) public onlyOwner {
         secrets[secretsCount] = sbytes(_secret);
         secretsCount++;
         secretIndex = suint256(_randomIndex()); // Re-pick a random secret.
@@ -44,7 +52,6 @@ contract ClownBeatdown {
         emit Hit(round, msg.sender, clownStamina); // Log the hit.
     }
 
-
     // Reset the beatdown for a new round.
     function reset() public requireDown {
         clownStamina = initialClownStamina; // Reset stamina.
@@ -54,13 +61,24 @@ contract ClownBeatdown {
     }
 
     // Reveal secret once the clown is down and the caller contributed.
-    function rob() public view requireDown onlyContributor returns (bytes memory) {
+    // Each contributor can only rob once per round to limit information exposure.
+    function rob() public requireDown onlyContributor returns (bytes memory) {
+        require(!hasRobbedInRound[round][msg.sender], "ALREADY_ROBBED");
+        hasRobbedInRound[round][msg.sender] = true;
+        emit Rob(round, msg.sender); // Log the rob.
         return bytes(secrets[uint256(secretIndex)]); // Return the randomly selected secret.
     }
 
     // Generate a pseudo-random index into the secrets array.
+    // Uses multiple entropy sources to reduce predictability.
     function _randomIndex() private view returns (uint256) {
-        return uint256(keccak256(abi.encodePacked(block.prevrandao, block.timestamp, round))) % secretsCount;
+        return uint256(keccak256(abi.encodePacked(
+            block.prevrandao,
+            block.timestamp,
+            round,
+            msg.sender,
+            secretsCount
+        ))) % secretsCount;
     }
 
     // Modifier to ensure the clown is down.
@@ -78,6 +96,12 @@ contract ClownBeatdown {
     // Modifier to ensure the caller has contributed in the current round.
     modifier onlyContributor() {
         require(hitsPerRound[round][msg.sender] > 0, "NOT_A_CONTRIBUTOR");
+        _;
+    }
+
+    // Modifier to restrict access to the contract owner.
+    modifier onlyOwner() {
+        require(msg.sender == owner, "NOT_OWNER");
         _;
     }
 }

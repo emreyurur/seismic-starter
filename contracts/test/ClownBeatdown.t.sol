@@ -14,6 +14,10 @@ contract ClownBeatdownTest is Test {
         clownBeatdown.addSecret("Secret C");
     }
 
+    function test_OwnerIsSetCorrectly() public view {
+        assertEq(clownBeatdown.owner(), address(this));
+    }
+
     function test_Hit() public {
         clownBeatdown.hit();
         assertEq(clownBeatdown.getClownStamina(), 1);
@@ -125,4 +129,49 @@ contract ClownBeatdownTest is Test {
         vm.expectRevert("NOT_A_CONTRIBUTOR");
         clownBeatdown.rob();
     }
+
+    // --- New Security Tests ---
+
+    function test_OnlyOwnerCanAddSecret() public {
+        address nonOwner = address(0xbeef);
+
+        // Non-owner should be rejected
+        vm.prank(nonOwner);
+        vm.expectRevert("NOT_OWNER");
+        clownBeatdown.addSecret("Unauthorized secret");
+
+        // Owner can still add secrets
+        clownBeatdown.addSecret("Authorized secret");
+    }
+
+    function test_CannotRobTwiceInSameRound() public {
+        // Knock out the clown
+        clownBeatdown.hit();
+        clownBeatdown.hit();
+
+        // First rob should succeed
+        bytes memory secret = clownBeatdown.rob();
+        assertTrue(secret.length > 0);
+
+        // Second rob in the same round should fail
+        vm.expectRevert("ALREADY_ROBBED");
+        clownBeatdown.rob();
+    }
+
+    function test_CanRobAgainAfterReset() public {
+        // Round 1: knock out and rob
+        clownBeatdown.hit();
+        clownBeatdown.hit();
+        clownBeatdown.rob();
+
+        // Reset for round 2
+        clownBeatdown.reset();
+
+        // Round 2: knock out and rob again (should work)
+        clownBeatdown.hit();
+        clownBeatdown.hit();
+        bytes memory secret = clownBeatdown.rob();
+        assertTrue(secret.length > 0);
+    }
 }
+
